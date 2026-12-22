@@ -1,0 +1,91 @@
+{
+  "name": "Clínica | Demonstração (sem credenciais)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Demonstração sem credenciais\nClique em **Executar fluxo**. Uma conversa de exemplo passa pelas mesmas etapas do fluxo real: mensagem duplicada ignorada, dúvida de convênio e preço respondida pela planilha, agendamento, remarcação e transferência para atendente.\n\nA planilha e a agenda ficam em memória e um agente simulado substitui a IA: assim qualquer pessoa testa sem chaves.",
+        "width": 560,
+        "height": 240,
+        "color": 5
+      },
+      "id": "fe09f6e1-8f80-5e4a-b768-4484adefbb07",
+      "name": "Sobre",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -320
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "f30ba78d-4b69-50aa-a73e-3e02b9fffa5b",
+      "name": "Executar demonstração",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Conversa de exemplo, como chegaria do WhatsApp (já extraída e sem duplicatas).\nconst tel = '5535999990001';\nconst msgs = [\n  'Oi! Vocês atendem pelo convênio Odontoprev?',\n  'Quanto custa uma limpeza particular?',\n  'Quero agendar uma limpeza na quinta à tarde',\n  'Pode ser às 15h, meu nome é Ana Souza',\n  'Na verdade preciso remarcar para sexta às 10h',\n  'Quero falar com uma pessoa sobre um pagamento',\n];\n// A mesma mensagem chegando duas vezes (a Meta reenvia webhooks):\nconst itens = msgs.map((texto, i) => ({ message_id: `wamid.demo${i + 1}`, telefone: tel, nome: 'Ana', texto }));\nitens.splice(3, 0, { ...itens[2] });\nreturn itens.map(json => ({ json }));"
+      },
+      "id": "fd6fd1eb-eddf-520f-8f8e-06c4a9db6c9e",
+      "name": "Conversa de exemplo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Agente SIMULADO para a demonstração: mesmas ferramentas e regras do fluxo real,\n// mas com uma planilha e uma agenda em memória e regras simples no lugar do Claude.\n// No fluxo de produção este passo é o nó \"Agente de atendimento\" (IA + Google Sheets + Google Agenda).\nconst planilha = {\n  convenios: ['Odontoprev', 'Amil Dental', 'SulAmérica Odonto'],\n  precos: { limpeza: 'R$ 180,00', avaliacao: 'R$ 120,00', clareamento: 'R$ 900,00' },\n};\nconst tz = 'America/Sao_Paulo';\nconst base = DateTime.fromISO('2027-01-04T08:00', { zone: tz }); // segunda-feira\nconst agenda = [ // horários já ocupados\n  { id: 'ev_001', titulo: 'Consulta - Pedro', inicio: base.plus({ days: 3, hours: 6 }) }, // quinta 14h\n];\nconst proxDia = (nome) => base.plus({ days: { segunda: 0, terça: 1, quarta: 2, quinta: 3, sexta: 4 }[nome] });\nconst livres = (dia, de, ate) => {\n  const out = [];\n  for (let h = de; h < ate; h++) {\n    const t = dia.set({ hour: h });\n    if (!agenda.some(e => +e.inicio === +t)) out.push(t);\n  }\n  return out;\n};\nconst vistos = new Set();\nlet pendente = null;           // dia escolhido aguardando horário\nconst saida = [];\n\nfor (const { json: m } of $input.all()) {\n  if (vistos.has(m.message_id)) {\n    saida.push({ json: { mensagem: m.texto, resposta: '(duplicada: ignorada, sem resposta)', ferramentas: 'Ignorar mensagens repetidas' } });\n    continue;\n  }\n  vistos.add(m.message_id);\n  const t = m.texto.toLowerCase();\n  let resposta, ferramentas;\n\n  if (t.includes('pessoa') || t.includes('pagamento')) {\n    ferramentas = 'Transferir para atendente';\n    resposta = 'Claro! Já avisei nossa equipe e uma pessoa vai continuar a conversa com você por aqui. 🙂';\n  } else if (t.includes('convênio') || t.includes('convenio')) {\n    ferramentas = 'Consultar informações';\n    const c = planilha.convenios.find(c => t.includes(c.toLowerCase()));\n    resposta = c ? `Sim, atendemos ${c}! Quer agendar uma avaliação?` : `Atendemos: ${planilha.convenios.join(', ')}.`;\n  } else if (t.includes('quanto') || t.includes('preço') || t.includes('custa')) {\n    ferramentas = 'Consultar informações';\n    const s = Object.keys(planilha.precos).find(s => t.includes(s));\n    resposta = s ? `A ${s} particular custa ${planilha.precos[s]}. Quer agendar?` : 'Qual serviço você quer saber o valor?';\n  } else if (t.includes('remarcar')) {\n    ferramentas = 'Buscar consultas do cliente → Ver horários livres → Remarcar consulta';\n    const ev = agenda.find(e => e.telefone === m.telefone);\n    const novo = proxDia(t.match(/segunda|terça|quarta|quinta|sexta/)[0]).set({ hour: +t.match(/(\\d{1,2})h/)[1] });\n    ev.inicio = novo;\n    resposta = `Pronto, remarquei para ${novo.setLocale('pt-BR').toFormat(\"cccc, dd/LL 'às' HH:mm\")}. Até lá!`;\n  } else if (t.includes('agendar')) {\n    ferramentas = 'Ver horários livres';\n    pendente = proxDia(t.match(/segunda|terça|quarta|quinta|sexta/)[0]);\n    const tarde = livres(pendente, 13, 18).map(h => h.toFormat('HH:mm'));\n    resposta = `Na ${pendente.setLocale('pt-BR').toFormat('cccc, dd/LL')} à tarde tenho: ${tarde.join(', ')}. Qual prefere? E me diga seu nome completo.`;\n  } else if (pendente && /\\d{1,2}h/.test(t)) {\n    ferramentas = 'Ver horários livres → Agendar consulta';\n    const hora = +t.match(/(\\d{1,2})h/)[1];\n    const nome = m.texto.match(/nome é ([^,.!]+)/i)?.[1]?.trim() ?? m.nome;\n    const inicio = pendente.set({ hour: hora });\n    agenda.push({ id: 'ev_002', titulo: `Consulta - ${nome}`, inicio, telefone: m.telefone });\n    resposta = `Agendado! ${nome}, sua limpeza ficou para ${inicio.setLocale('pt-BR').toFormat(\"cccc, dd/LL 'às' HH:mm\")}. Vou te lembrar 24 h e 2 h antes.`;\n    pendente = null;\n  } else {\n    ferramentas = '—';\n    resposta = 'Posso te ajudar com valores, convênios ou agendamento. O que você precisa?';\n  }\n  saida.push({ json: { mensagem: m.texto, resposta, ferramentas } });\n}\nsaida.push({ json: { mensagem: '(estado final da agenda)', resposta: agenda.map(e => `${e.titulo}: ${e.inicio.toFormat('dd/LL HH:mm')}`).join(' | '), ferramentas: 'Google Agenda (simulado)' } });\nreturn saida;"
+      },
+      "id": "3004157b-d962-52aa-8752-a0dd3ec7ac46",
+      "name": "Agente (simulado) + planilha + agenda",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Executar demonstração": {
+      "main": [
+        [
+          {
+            "node": "Conversa de exemplo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversa de exemplo": {
+      "main": [
+        [
+          {
+            "node": "Agente (simulado) + planilha + agenda",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

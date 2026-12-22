@@ -1,0 +1,249 @@
+{
+  "name": "Clínica | Lembretes de consulta (24 h e 2 h)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Lembretes automáticos\nA cada 15 minutos procura consultas que começam daqui a **24 h** e a **2 h** e envia um lembrete pelo WhatsApp com um **modelo aprovado pela Meta** (obrigatório fora da janela de 24 h).\n\nCada consulta cai em uma única janela de 15 min, então ninguém recebe o mesmo lembrete duas vezes.",
+        "width": 520,
+        "height": 220,
+        "color": 5
+      },
+      "id": "fe09f6e1-8f80-5e4a-b768-4484adefbb07",
+      "name": "Sobre",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "df3dadd2-fa5b-5f60-8239-e36164152478",
+      "name": "A cada 15 minutos",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4436ceff-6464-4e4a-aa30-5fd23e22d29d",
+              "name": "nome_negocio",
+              "value": "Clínica Sorriso (exemplo)",
+              "type": "string"
+            },
+            {
+              "id": "8580b53f-a7a9-43e8-9c4c-8d7790118dcc",
+              "name": "whatsapp_phone_number_id",
+              "value": "SEU_PHONE_NUMBER_ID",
+              "type": "string"
+            },
+            {
+              "id": "32926e76-8fdf-4e79-bd0d-5cbe2094cd41",
+              "name": "planilha_id",
+              "value": "ID_DA_PLANILHA_GOOGLE",
+              "type": "string"
+            },
+            {
+              "id": "9c96ad92-0c29-427f-aca7-51e441027701",
+              "name": "agenda_id",
+              "value": "primary",
+              "type": "string"
+            },
+            {
+              "id": "4d452b55-ebfb-41bf-a50a-dd9c36952caa",
+              "name": "duracao_consulta_min",
+              "value": 30,
+              "type": "number"
+            },
+            {
+              "id": "cd30327e-25b6-4959-8309-21a5544ef098",
+              "name": "horario_atendimento",
+              "value": "seg a sex, 8h às 18h",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "6081eced-3139-5c8e-bbf2-56c72a1982c0",
+      "name": "Configuração",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "notes": "Único lugar a editar ao replicar para outro cliente.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Duas janelas de 15 min: consultas que começam daqui a 24 h e daqui a 2 h.\nconst agora = DateTime.now().setZone('America/Sao_Paulo').startOf('minute');\nreturn [\n  { antecedencia: '24 horas', horas: 24 },\n  { antecedencia: '2 horas', horas: 2 },\n].map(j => ({ json: {\n  antecedencia: j.antecedencia,\n  inicio: agora.plus({ hours: j.horas }).toISO(),\n  fim: agora.plus({ hours: j.horas, minutes: 15 }).toISO(),\n}}));"
+      },
+      "id": "9ab09e0f-200e-5da9-b041-d323567b92a1",
+      "name": "Janelas de 24 h e 2 h",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Configuração').item.json.agenda_id }}"
+        },
+        "returnAll": true,
+        "timeMin": "={{ $json.inicio }}",
+        "timeMax": "={{ $json.fim }}",
+        "options": {
+          "singleEvents": true,
+          "orderBy": "startTime"
+        }
+      },
+      "id": "3270d745-6703-54de-9065-99008390e576",
+      "name": "Consultas na janela",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "",
+          "name": "Google Calendar"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pega o telefone da descrição (\"Telefone: 55...\") e ignora eventos que começam fora da janela.\nconst saida = [];\nfor (const item of $input.all()) {\n  const ev = item.json;\n  const tel = (ev.description || '').match(/Telefone:\\s*(\\d{10,13})/)?.[1];\n  if (!tel || !ev.start?.dateTime) continue;\n  const inicio = DateTime.fromISO(ev.start.dateTime).setZone('America/Sao_Paulo');\n  saida.push({ json: {\n    telefone: tel,\n    nome: (ev.summary || '').replace(/^Consulta\\s*-\\s*/i, ''),\n    data: inicio.toFormat('dd/LL'),\n    hora: inicio.toFormat('HH:mm'),\n  }});\n}\nreturn saida;"
+      },
+      "id": "3e3e6cff-cc1c-5d2e-98be-c701935bbe4e",
+      "name": "Montar lembrete",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{ $('Configuração').item.json.whatsapp_phone_number_id }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.telefone, type: 'template', template: { name: 'lembrete_consulta', language: { code: 'pt_BR' }, components: [{ type: 'body', parameters: [ { type: 'text', text: $json.nome }, { type: 'text', text: $json.data }, { type: 'text', text: $json.hora } ] }] } }) }}",
+        "options": {}
+      },
+      "id": "6ce334a2-418d-5e36-a60f-45b2fa20d46e",
+      "name": "Enviar modelo de lembrete",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1100,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WhatsApp Cloud API (Bearer)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "A cada 15 minutos": {
+      "main": [
+        [
+          {
+            "node": "Configuração",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuração": {
+      "main": [
+        [
+          {
+            "node": "Janelas de 24 h e 2 h",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Janelas de 24 h e 2 h": {
+      "main": [
+        [
+          {
+            "node": "Consultas na janela",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultas na janela": {
+      "main": [
+        [
+          {
+            "node": "Montar lembrete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar lembrete": {
+      "main": [
+        [
+          {
+            "node": "Enviar modelo de lembrete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
